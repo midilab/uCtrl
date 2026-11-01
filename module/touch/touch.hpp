@@ -36,7 +36,23 @@ namespace uctrl { namespace module {
 
 #define TOUCH_EVENT_QUEUE_SIZE	8
 
-#define READ_BUFFER_SIZE	3
+#define READ_BUFFER_SIZE	1
+
+// scan a burst of channels per timer shot so a full pass over the touch matrix
+// takes _remote_touch_port/TOUCH_BURST shots instead of one channel per shot
+#define TOUCH_BURST			4
+// settle time between a mux channel select and its first measurement in a burst
+#define TOUCH_SETTLE_US		50
+// full passes sampled at boot to find each channel's unpressed noise floor
+// (the unit is assumed untouched during startup)
+#define TOUCH_CALIBRATION_PASSES	4
+// release is declared only below baseline+this margin, so the per-channel
+// floor keeps a safety gap over ambient noise
+#define TOUCH_RELEASE_MARGIN	30
+// the dead band below the ON level is never clamped narrower than this, so a
+// noisy pad whose floor nears the ON level keeps a real hysteresis gap instead
+// of a 1-count band that flaps on/off while a finger rests on it
+#define TOUCH_HYSTERESIS	25
 
 typedef struct 
 {
@@ -67,6 +83,7 @@ class CapTouch
 		void init();
 		void selectMuxPort(uint8_t port);
 		void read();
+		void debugBaseline();
 		void setControlPins(int8_t pin1 = -1, int8_t pin2 = -1, int8_t pin3 = -1, int8_t pin4 = -1);
 		void plug(uint8_t analog_port);	
 		void setThreshold(uint16_t threshold);		
@@ -90,16 +107,24 @@ class CapTouch
 		uint16_t * _digital_input_state = nullptr;
 		uint16_t * _digital_input_last_state = nullptr;
 
-		// previous scan hysteresis candidate per channel, for 2-scan debounce
+		// previous scan candidate per channel, used for the release edge debounce
 		uint8_t * _hyst_prev = nullptr;
+		// per-channel unpressed noise floor measured during boot calibration
+		uint16_t * _baseline = nullptr;
+		// boot calibration state: number of channel scans done so far
+		bool _calibrating = true;
+		uint16_t _calibrated = 0;
+		uint8_t _calibration_passes = TOUCH_CALIBRATION_PASSES;
 
 		uint8_t _host_analog_port = 0;
 		uint8_t _remote_touch_port = 0; 
 		uint8_t _current_touch_port = 0; 
 		uint8_t _next_touch_port = 0; 
 
+		// absolute ON level for a press (the threshold bar)
 		uint16_t _capacitance_threshold = 40;
-		// release level: on-level minus hysteresis margin, derived in setThreshold()
+		// minimum absolute level for a release, when the per-channel floor
+		// would put it too high; the band is never wider than hysteresis
 		uint16_t _capacitance_threshold_off = 20;
 
     	volatile TOUCH_EVENT_QUEUE event_queue;	

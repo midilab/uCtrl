@@ -44,6 +44,7 @@ CapTouch::~CapTouch()
 	delete[] _digital_input_state;
 	delete[] _digital_input_last_state;
 	delete[] _hyst_prev;
+	delete[] _baseline;
 	free(_port);
 }
 
@@ -116,6 +117,14 @@ void CapTouch::init()
 			_hyst_prev[i] = 0;
 		}
 
+		// per-channel unpressed floor, measured at the next scanning passes
+		_baseline = new uint16_t[_remote_touch_port];
+		for (uint8_t i=0; i < _remote_touch_port; i++) {
+			_baseline[i] = 0;
+		}
+		_calibrating = true;
+		_calibrated = 0;
+
 		_next_touch_port = 0;
 		// since we use the post process of CapTouch as a wait time for mux change port signal to propagate lets select first one
 		selectMuxPort(_next_touch_port);	
@@ -128,8 +137,10 @@ void CapTouch::init()
 
 void CapTouch::setThreshold(uint16_t threshold)
 {
+	// absolute ON level (the press bar). the release floor is computed per
+	// channel from its calibrated baseline + TOUCH_RELEASE_MARGIN, never below
+	// this offset so the hysteresis gap never collapses
 	_capacitance_threshold = threshold;
-	// release level for hysteresis: prevents chatter while finger rests on threshold
 	_capacitance_threshold_off = threshold > 20 ? threshold - 20 : 0;
 }
 
@@ -147,62 +158,118 @@ void CapTouch::selectMuxPort(uint8_t port)
 // runs inside interruption
 void CapTouch::read()
 {
-	uint16_t raw;
-	uint16_t value;
+	// scan TOUCH_BURST channels per shot. a burst shrinks the phase wait
+	// between a touch landing and that channel's next sample from a full
+	// pass (one channel per shot before) to _remote_touch_port/TOUCH_BURST
+	for (uint8_t b=0; b < TOUCH_BURST; b++) {
+		uint16_t raw;
+		uint16_t value;
 
-	// find our indexes
-	uint8_t group_analog_port = floor(_next_touch_port/16);	
-	uint8_t group_touch_port = _next_touch_port%16;
+		// find our indexes
+		uint8_t group_analog_port = floor(_next_touch_port/16);	
+		uint8_t group_touch_port = _next_touch_port%16;
 
-	// Before refresh data, set the last state data
-	// but resets only per group
-	if (_next_touch_port % 16 == 0) {
-		_digital_input_last_state[group_analog_port] = _digital_input_state[group_analog_port];	
-		_digital_input_state[group_analog_port] = 0;
-	}
-
-	// last debounced state of this channel (previous scan)
-	uint8_t emitted_prev = BIT_VALUE(_digital_input_last_state[group_analog_port], group_touch_port);
-
-	if (READ_BUFFER_SIZE == 1) {
-		raw = fastTouchRead(_port[group_analog_port]);
-	} else {
-		raw = 0;
-		for(uint8_t k=0; k < READ_BUFFER_SIZE; k++) {
-			raw += fastTouchRead(_port[group_analog_port]);
+		// Before refresh data, set the last state data
+		// but resets only per group
+		if (_next_touch_port % 16 == 0) {
+			_digital_input_last_state[group_analog_port] = _digital_input_state[group_analog_port];	
+			_digital_input_state[group_analog_port] = 0;
 		}
-		raw /= READ_BUFFER_SIZE;
-	}
 
-	// hysteresis: ON above threshold, OFF below threshold-off, hold in between
-	uint8_t cand = raw > _capacitance_threshold ? 1 : (raw < _capacitance_threshold_off ? 0 : emitted_prev);
-	// 2-scan debounce: accept a candidate only after two consecutive scans agree
-	value = cand == _hyst_prev[_next_touch_port] ? cand : emitted_prev;
-	_hyst_prev[_next_touch_port] = cand;
+		// last debounced state of this channel (previous scan)
+		uint8_t emitted_prev = BIT_VALUE(_digital_input_last_state[group_analog_port], group_touch_port);
 
-	// select next mux port while processing this one to avoid crosstalk issues
-	_next_touch_port = ++_next_touch_port % _remote_touch_port;
-	selectMuxPort(_next_touch_port);
+		if (READ_BUFFER_SIZE == 1) {
+			raw = fastTouchRead(_port[group_analog_port]);
+		} else {
+			raw = 0;
+			for(uint8_t k=0; k < READ_BUFFER_SIZE; k++) {
+				raw += fastTouchRead(_port[group_analog_port]);
+			}
+			raw /= READ_BUFFER_SIZE;
+		}
 
-	_digital_input_state[group_analog_port] |= value << group_touch_port;
+		if (_calibrating) {
+			// boot calibration: keep the worst unpressed reading seen as this
+			// channel's floor, emit nothing while sampling it
+			if (raw > _baseline[_next_touch_port])
+				_baseline[_next_touch_port] = raw;
+			value = 0;
+		} else {
+			// press uses the absolute tuned ON level (same bar the old firmware
+			// pressed at); release rides the calibrated floor + margin so the
+			// hysteresis gap tracks each channel's real noise, never the old
+			// blind level. keep a sane gap: off always < on
+			uint16_t on_level = _capacitance_threshold;
+			uint16_t off_level = _baseline[_next_touch_port] + TOUCH_RELEASE_MARGIN;
+			if (off_level < _capacitance_threshold_off)
+				off_level = _capacitance_threshold_off;
+			// never let the dead band collapse: a pad whose floor nears the ON
+			// level would otherwise get a 1-count band and flap on/off on noise
+			if (off_level >= on_level - TOUCH_HYSTERESIS)
+				off_level = on_level - TOUCH_HYSTERESIS;
+			uint8_t cand = raw > on_level ? 1 : (raw < off_level ? 0 : emitted_prev);
+			// symmetric 2-scan debounce: a state only latches after two
+			// consecutive scans agree on it, so a single noise spike above on
+			// (or a single dip below off) cannot flip the output on a held pad
+			if (cand != emitted_prev && _hyst_prev[_next_touch_port] == cand)
+				value = cand;
+			else
+				value = emitted_prev;
+			_hyst_prev[_next_touch_port] = cand;
+		}
 
-	if ( value != emitted_prev ) {
-		// we got a change
-		uint8_t port = (group_analog_port*16)+group_touch_port;
+		// select next mux port while processing this one to avoid crosstalk issues
+		_next_touch_port = ++_next_touch_port % _remote_touch_port;
+		selectMuxPort(_next_touch_port);
+		// the first channel's select happened at the end of the previous call
+		// (or by the shared-mux pre select), only in-burst switches need settling
+		if (b < TOUCH_BURST-1)
+			delayMicroseconds(TOUCH_SETTLE_US);
+
+		_digital_input_state[group_analog_port] |= value << group_touch_port;
+
+		if (_calibrating) {
+			// unit is untouched during startup, so any reading is a floor sample
+			++_calibrated;
+			if (_calibrated >= _remote_touch_port * _calibration_passes)
+				_calibrating = false;
+		} else if ( value != emitted_prev ) {
+			// we got a change
+			uint8_t port = (group_analog_port*16)+group_touch_port;
+			
+			uint8_t tail = (event_queue.tail+1) >= event_queue.size ? 0 : (event_queue.tail+1);
+
+			if ( event_queue.head == tail )
+			{
+				// dropping event, full queue
+				return;
+			}
+			event_queue.event[event_queue.tail].port = port;
+			event_queue.event[event_queue.tail].value = value;  
+			event_queue.tail = tail; 
+		}
 		
-		uint8_t tail = (event_queue.tail+1) >= event_queue.size ? 0 : (event_queue.tail+1);
-
-		if ( event_queue.head == tail )
-		{
-			// dropping event, full queue
-			return;
-		}
-		event_queue.event[event_queue.tail].port = port;
-		event_queue.event[event_queue.tail].value = value;  
-		event_queue.tail = tail; 
 	}
-	
 }
+
+#if defined(TOUCH_DEBUG_HANDLER)
+void CapTouch::debugBaseline()
+{
+	// called from initPort after uCtrl.init(); the 250us timer already runs so
+	// the boot calibration completes during this brief wait. guard with a
+	// timeout so a stalled scheduler can't freeze init forever
+	uint32_t deadline = millis() + 1000;
+	while ( _calibrating && (int32_t)(millis() - deadline) < 0 ) {
+		yield();
+	}
+	Serial.println("touch baselines:");
+	for (uint8_t i=0; i < _remote_touch_port; i++) {
+		Serial.print(_baseline[i]);
+		Serial.print(i%8 == 7 ? '\n' : ' ');
+	}
+}
+#endif
 
 } }
 
