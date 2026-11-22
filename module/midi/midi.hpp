@@ -116,7 +116,7 @@ class Midi
 		}
 #endif
 
-		bool read(uint8_t port, uint8_t interrupted = 0);
+		void read(uint8_t port, uint8_t interrupted = 0);
 		void readAllPorts(uint8_t interrupted = 0);
 		void write(uctrl::protocol::midi::MIDI_MESSAGE * msg, uint8_t port, uint8_t interrupted = 0);
 		void writeAllPorts(uctrl::protocol::midi::MIDI_MESSAGE * msg, uint8_t interrupted = 0);

@@ -40,10 +40,10 @@ void Midi::sendMessage(uctrl::protocol::midi::MIDI_MESSAGE * msg, uint8_t port, 
 }
 
 // do only read if the port are not in realtime mode
-bool Midi::read(uint8_t port, uint8_t interrupted)
+void Midi::read(uint8_t port, uint8_t interrupted)
 {
 	if ( port > _port_size || port == 0 ) {
-		return false;
+		return;
 	}
 
 	--port;
@@ -60,8 +60,7 @@ void Midi::readAllPorts(uint8_t interrupted)
 {
 	static uint8_t counter;
 	for (counter = 1; counter <= _port_size; counter++) {
-		while (read(counter)) {
-		}
+		read(counter, interrupted);
 	}
 }
 
