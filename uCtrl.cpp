@@ -456,6 +456,14 @@ void uCtrlClass::run()
 	// ~2ms call
 	if (din != nullptr) {
 
+#if defined(USE_PAGE_MODULE) && defined(USE_PAGE_COMPONENT)
+		// shift is a level, not an edge: a single bad sample must not latch it off
+		if (page != nullptr && page->_nav_ctrl_port.shift >= 0 &&
+				page->_nav_ctrl_port.shift < din->_remote_digital_port) {
+			ATOMIC(page->setShiftLevel(din->getDataRaw(page->_nav_ctrl_port.shift)));
+		}
+#endif
+
 		// read while empty
 		while ( din->event_queue.head != din->event_queue.tail )
 		{

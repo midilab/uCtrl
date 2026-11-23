@@ -389,7 +389,9 @@ bool Page::processComponentEvent(uint8_t port, uint16_t value)
 	PageComponent * selected_component = _page_data[_page].sub_page_data[_page_data[_page].sub_page].selected_component;
 
 	if (port == _nav_ctrl_port.shift) {
-		_shift = value;
+		// when the pin can be sampled as a level, edges are only a fallback
+		if (!_shift_level)
+			_shift = value;
 		return true;
 	}
 

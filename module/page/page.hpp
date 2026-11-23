@@ -286,6 +286,8 @@ class Page
         void setCtrlAction(int8_t control_id, void (*callback)());
         void clearCtrlAction(int8_t control_id);
         bool isShiftPressed();
+        // shift is a physical level: sample the pin, do not trust the edge stream
+        void setShiftLevel(uint8_t level) { _shift = level ? 1 : 0; _shift_level = true; }
 #endif
   
     private:
@@ -303,6 +305,7 @@ class Page
         int8_t _selector_line = 0;
         int8_t _selector_grid = 0;
         uint8_t _shift = 0;
+        bool _shift_level = false;
 #endif
 };
 
