@@ -757,8 +757,8 @@ void degubHandlerOverflow()
 // and a 1ms/din/dout steal can delay touch or ain but never invert their order.
 // the next reader is therefore just the nearest counter.
 //
-// ponytail: tie -> touch mirrors the handler's candidate evaluation order;
-// assumes touchFrequency/ainFrequency >= 2. keep in sync with uCtrlHandler.
+// tie -> touch mirrors the handler's candidate evaluation order; both distances
+// are counter-to-due, so keep this in sync with the order in uCtrlHandler.
 //
 void uctrl::uCtrlClass::preSelectSharedMuxNext()
 {
