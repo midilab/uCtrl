@@ -209,11 +209,12 @@ void CapTouch::read()
 			if (off_level >= on_level - TOUCH_HYSTERESIS)
 				off_level = on_level - TOUCH_HYSTERESIS;
 			uint8_t cand = raw > on_level ? 1 : (raw < off_level ? 0 : emitted_prev);
-			// asymmetric debounce: press emits on the first crossing above the
-			// tuned ON bar for instrument feel; release keeps the 2-scan confirm
-			// so one noise dip can't drop a held pad. pads are capacitive, so
-			// there is no mechanical bounce to wait out on press
-			if (cand == 1 && emitted_prev == 0) {
+			// two-tier press: a real press reads well above the ON bar and fires
+			// on the first scan for instrument attack; a marginal crossing inside
+			// the fast margin is common-mode noise and needs the 2-scan confirm.
+			// release always keeps its 2-scan confirm
+			uint16_t fast_level = on_level + TOUCH_FAST_MARGIN;
+			if (cand == 1 && raw > fast_level) {
 				value = 1;
 			} else if (cand != emitted_prev && _hyst_prev[_next_touch_port] == cand) {
 				value = cand;

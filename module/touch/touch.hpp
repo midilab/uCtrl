@@ -52,6 +52,10 @@ namespace uctrl { namespace module {
 // noisy pad whose floor nears the ON level keeps a real hysteresis gap instead
 // of a 1-count band that flaps on/off while a finger rests on it
 #define TOUCH_HYSTERESIS	25
+// a press only fires on the first scan when it reads this far above the ON
+// level; a finger on the panel lifts every channel a few counts (common mode),
+// and those marginal crossings must confirm on a second scan instead
+#define TOUCH_FAST_MARGIN	15
 
 typedef struct 
 {
