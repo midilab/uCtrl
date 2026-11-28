@@ -38,11 +38,10 @@ namespace uctrl { namespace module {
 
 #define READ_BUFFER_SIZE	1
 
-// scan a burst of channels per timer shot so a full pass over the touch matrix
-// takes _remote_touch_port/TOUCH_BURST shots instead of one channel per shot
-#define TOUCH_BURST			4
-// settle time between a mux channel select and its first measurement in a burst
-#define TOUCH_SETTLE_US		50
+// 32 channels / burst 8 = 4 shots, so a 1ms period gives a ~4ms full pass
+#define TOUCH_BURST			8
+// 4067 ron x pad cap rc settles well under 1us; 5us keeps charge-injection margin
+#define TOUCH_SETTLE_US		5
 // full passes sampled at boot to find each channel's unpressed noise floor
 // (the unit is assumed untouched during startup)
 #define TOUCH_CALIBRATION_PASSES	4
