@@ -209,13 +209,17 @@ void CapTouch::read()
 			if (off_level >= on_level - TOUCH_HYSTERESIS)
 				off_level = on_level - TOUCH_HYSTERESIS;
 			uint8_t cand = raw > on_level ? 1 : (raw < off_level ? 0 : emitted_prev);
-			// symmetric 2-scan debounce: a state only latches after two
-			// consecutive scans agree on it, so a single noise spike above on
-			// (or a single dip below off) cannot flip the output on a held pad
-			if (cand != emitted_prev && _hyst_prev[_next_touch_port] == cand)
+			// asymmetric debounce: press emits on the first crossing above the
+			// tuned ON bar for instrument feel; release keeps the 2-scan confirm
+			// so one noise dip can't drop a held pad. pads are capacitive, so
+			// there is no mechanical bounce to wait out on press
+			if (cand == 1 && emitted_prev == 0) {
+				value = 1;
+			} else if (cand != emitted_prev && _hyst_prev[_next_touch_port] == cand) {
 				value = cand;
-			else
+			} else {
 				value = emitted_prev;
+			}
 			_hyst_prev[_next_touch_port] = cand;
 		}
 
