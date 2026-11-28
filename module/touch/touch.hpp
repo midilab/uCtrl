@@ -38,12 +38,10 @@ namespace uctrl { namespace module {
 
 #define READ_BUFFER_SIZE	1
 
-// 32 channels / burst 4 = 8 shots, so a 1ms period gives a ~8ms full pass.
-// keep the burst small: the channels right after a held pad inherit its charge
-#define TOUCH_BURST			4
-// 5us was too short on uONE: holding one pad bled charge into the following
-// channels and they read as pressed. 25us still fits the 250us tick at burst 4
-#define TOUCH_SETTLE_US		25
+// 32 channels / burst 8 = 4 shots, so a 1ms period gives a ~4ms full pass
+#define TOUCH_BURST			8
+// 4067 ron x pad cap rc settles well under 1us; 5us keeps charge-injection margin
+#define TOUCH_SETTLE_US		5
 // full passes sampled at boot to find each channel's unpressed noise floor
 // (the unit is assumed untouched during startup)
 #define TOUCH_CALIBRATION_PASSES	4

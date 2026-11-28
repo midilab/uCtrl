@@ -249,7 +249,7 @@ class uCtrlClass
 	// multiple of base frequency (250us or 1ms)
 	uint8_t ms1Frequency = 4; // 1ms
 	uint8_t dinFrequency = 8; // 2ms
-	// 1ms period: 32 touch channels / burst 4 = 8 shots = ~8ms full pass
+	// 1ms period: 32 touch channels / burst 8 = 4 shots = ~4ms full pass
 	uint8_t touchFrequency = 4; // 1ms
 	uint8_t doutFrequency = 20; // 5ms
 	// pots: 32 mux channels swept at 1ms = 32ms full pass, plenty for pots,
