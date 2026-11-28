@@ -41,7 +41,7 @@ Oled::Oled()
 
 Oled::~Oled()
 {
-
+	delete[] _frame_sent;
 }
 
 #ifdef USE_OLED_U8G2
@@ -74,6 +74,11 @@ void Oled::plug(U8X8 * display_ptr)
 	// code a screen saver function
 	//display->setPowerSave(1); // turn off display but keeps ram  
 	//display->setPowerSave(0); // turn on display again based on ram content
+	// compare buffer: skip resending a frame whose content did not change.
+	// 0xFF so the first real frame always differs and is sent
+	uint16_t buffer_size = (uint16_t)display->getBufferTileWidth() * display->getBufferTileHeight() * 8;
+	_frame_sent = new uint8_t[buffer_size];
+	memset(_frame_sent, 0xFF, buffer_size);
 #else
 /*
   Fontname: -FreeType-Press Start 2P-Medium-R-Normal--8-80-72-72-P-69-ISO10646-1
@@ -205,7 +210,20 @@ void Oled::clearDisplay(uint8_t line, uint8_t col, uint8_t count)
 #ifdef USE_OLED_U8G2
 void Oled::refreshDisplay()
 {
+	// a full frame is a ~25ms blocking i2c transfer: rate-gate it so the input
+	// queues can drain between frames, and never resend an unchanged frame so an
+	// idle UI costs nothing. shortcut: the worst case is still one frame period
+	// of blocking; upgrade path is an async/dma i2c driver
+	uint32_t now = millis();
+	if ((int32_t)(now - _last_frame_ms) < OLED_FRAME_PERIOD_MS)
+		return;
+	uint8_t * buffer = display->getBufferPtr();
+	uint16_t size = (uint16_t)display->getBufferTileWidth() * display->getBufferTileHeight() * 8;
+	if (memcmp(buffer, _frame_sent, size) == 0)
+		return;
 	display->sendBuffer();
+	memcpy(_frame_sent, buffer, size);
+	_last_frame_ms = now;
 }
 #endif
 

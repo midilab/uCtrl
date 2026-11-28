@@ -43,6 +43,12 @@ namespace uctrl { namespace module {
 
 #define BLINK_TIME 250
 
+// a full frame is a blocking i2c transfer; cap the rate so input queues drain
+// between frames. override in a port header to trade latency for fluidity
+#ifndef OLED_FRAME_PERIOD_MS
+#define OLED_FRAME_PERIOD_MS 66
+#endif
+
 class Oled
 {
     public:
@@ -69,6 +75,8 @@ class Oled
 	bool blink();
 	bool _blink = false;
 	uint32_t _blink_timer = 0;
+	uint32_t _last_frame_ms = 0;
+	uint8_t * _frame_sent = nullptr;
 
 #ifdef USE_OLED_U8G2
         U8G2 * display;
