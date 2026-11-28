@@ -251,7 +251,9 @@ class uCtrlClass
 	uint8_t dinFrequency = 8; // 2ms
 	uint8_t touchFrequency = 6; // 1.5ms
 	uint8_t doutFrequency = 20; // 5ms
-	uint8_t ainFrequency = 2; // 500us
+	// pots: 32 mux channels swept at 1ms = 32ms full pass, plenty for pots,
+	// and it keeps tick headroom for touch/din (one task runs per 250us tick)
+	uint8_t ainFrequency = 4; // 1ms
 };
 
 }
