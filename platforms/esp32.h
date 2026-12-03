@@ -49,7 +49,11 @@ void initTimer(uint32_t init_clock)
     // create the ctrlTask
     xTaskCreate(ctrlTask, "ctrlTask", CTRL_STACK_SIZE, NULL, CTRL_TASK_PRIORITY, &_taskHandle);
 
-    _uctrlTimer = timerBegin(init_clock);
+    // arduino-esp32 3.x timerBegin() takes a frequency in Hz and its alarm is
+    // counted in ticks at that frequency. 1 MHz makes the alarm value
+    // microseconds. (the old timerBegin(250) is below the gptimer minimum of
+    // ~611 Hz on the esp32-s3 and returned NULL, so the task never ran)
+    _uctrlTimer = timerBegin(1000000);
 
     // attach to generic uclock ISR
     timerAttachInterrupt(_uctrlTimer, &handlerISR);
