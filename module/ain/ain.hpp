@@ -82,6 +82,11 @@ class Ain
 		bool isLocked(uint8_t remote_port);
 		void plug(uint8_t setup);
 		void plugMux(uint8_t setup);
+		// remote ports of a uLink module, numbered after every local port.
+		// module: LINK_MODULE(vendor, type), count <= 32 parameters from first_id,
+		// nth: which module of that kind on the bus. call after initLink()
+		bool plugLink(uint32_t module, uint8_t count, uint8_t first_id = 0, uint8_t nth = 0, uint8_t bus = 0);
+		uint8_t _link_ports = 0;
 		void invertRead(bool state);		
 		uint8_t sizeOf();
 

@@ -26,6 +26,7 @@ The following microcontrollers and boards are supported and were tested:
 [STORAGE](#storage): Make use of epprom and/or connect a sdcard.  
 [RAM](#ram): Make use of external SRAM.  
 [PAGE](#page): Modular User Interface programming using pages and components.  
+[LINK](#link): uMODULAR modules over I²C (uLink) as ordinary AIN/DIN/DOUT ports.  
 
 ## How to use?
 
@@ -332,6 +333,220 @@ void loop()
   uCtrl.dout->write(SR_LED_1, HIGH); 
 }
 ```
+
+## Link
+
+Build an instrument out of separate boards. One **brain** (ESP32-S3) runs your app. Each **expander** module (buttons, LEDs, pots, CV...) has a small bridge MCU (PY32F003) that runs its own uCtrl sketch. They talk over I²C with [uLink](../uLink/PROTOCOL.md), using a 5-pin cable: GND, 3V3, IRQ, SDA, SCL.
+
+**Link is off by default.** Without `USE_LINK_MODULE`, uCtrl builds and behaves as before. No app changes, no extra RAM, no `Wire` dependency. See [Compatibility](#compatibility).
+
+### How it works
+
+```
+  EXPANDER (PY32 + uCtrl)                         BRAIN (ESP32-S3 + uCtrl)
+  din ports 0..23  --exportDin(0)--> params 0..23  --plugLink--> din ports 16..39 --> din callback
+  dout ports 0..23 <-exportDout(32)- params 32..55 <-plugLink--- dout ports 0..23 <-- dout->write()
+  ain port 0       --exportAin(16)-> param 16      --plugLink--> ain port 8       --> ain callback
+```
+
+1. **Parameters are the contract.** An expander publishes a table of 16-bit parameters (ids 0..63). Each group has a type, a range, a name and flags: readable, writable, notifies, latched. `exportDin/Dout/Ain()` turn a driver's local ports into a group. `param()` adds your own, like an LFO rate.
+2. **Addressing is automatic.** At power-up, an expander picks a temporary address from its chip's unique id. When the brain starts (`uCtrl.init()`), it scans the bus. It separates expanders that picked the same address, then gives each one a fixed address. No jumpers or address straps.
+3. **Inputs are events.** When an exported input changes, the expander queues an event and pulls the shared IRQ line low. The brain reads events until the line is released, then hands them to the **same** din/ain callbacks, page and device handlers as local ports. `uCtrl.link->eventTime()` tells you when the edge happened on the expander.
+4. **Outputs are writes.** `dout->write()` on a remote port marks it changed. The brain then sends all changed ports of that `plugLink()` in one bus write.
+5. **Ports never move.** Remote ports are numbered after the local ones, in `plugLink()` order. They stay reserved even when the module is unplugged, so your enums stay valid. `uCtrl.link->rescan()` picks up a module plugged in later.
+
+### Brain example
+
+YourBrain.ino (ESP32-S3)
+```c++
+#include <Arduino.h>
+#include <Wire.h>
+#include "src/uCtrl/uCtrl.h"   // built with USE_LINK_MODULE, see "Compiling"
+
+#define I2C_A_SDA  8           // your brain board pins
+#define I2C_A_SCL  9
+#define I2C_A_IRQ  10
+
+enum {
+  // local ports first
+  SHIFT_BUTTON,                // din pin
+  // then each plugLink(), in order
+  STRIP_BUTTON_1,              // 24 buttons of the strip expander
+  STRIP_BUTTON_LAST = STRIP_BUTTON_1 + 23,
+};
+
+void dinInput(uint8_t port, uint16_t value)
+{
+  if (port >= STRIP_BUTTON_1 && port <= STRIP_BUTTON_LAST) {
+    uint8_t step = port - STRIP_BUTTON_1;
+    // light the led under the button: remote dout port = step
+    uCtrl.dout->write(step, value);
+  }
+}
+
+void setup()
+{
+  // the bus is yours to set up: pins, 400 kHz and a finite timeout
+  Wire.begin(I2C_A_SDA, I2C_A_SCL, 400000);
+  Wire.setTimeOut(10);
+
+  uCtrl.initLink(&Wire, I2C_A_IRQ);                // first, before any plugLink()
+
+  uCtrl.initDin();
+  uCtrl.din->plug(4);                              // SHIFT_BUTTON
+  uCtrl.din->plugLink(LINK_TRACK_STRIP, 24);       // params 0..23 -> din ports 1..24
+  uCtrl.din->setCallback(dinInput);
+
+  uCtrl.initDout();
+  uCtrl.dout->plugLink(LINK_TRACK_STRIP, 24, 32);  // dout ports 0..23 -> params 32..55
+
+  uCtrl.init();                                    // scans the bus, binds the plugs
+}
+
+void loop()
+{
+  uCtrl.run();
+}
+```
+
+`plugLink(module, count, first_id = 0, nth = 0, bus = 0)` reserves `count` ports (≤32) for parameters `first_id..` of a module type:
+- `nth`: which module of that type (0 = first, 1 = second...). Two strips are two `plugLink()` calls with `nth` 0 and 1.
+- `bus`: the index `initLink()` returned. Call `initLink(&Wire1)` again to add a second bus without an IRQ line, which is polled. ESP32-S3 has two I²C controllers: keep `Wire` for musical modules and `Wire1` for slow ones.
+- Module ids are `LINK_MODULE(vendor, type)`, with shortcuts in `module/link/link.hpp` (`LINK_TRACK_STRIP`, `LINK_GATE16`, `LINK_CV16`...). The registry is [uLink/MODULES.md](../uLink/MODULES.md).
+
+The brain also has:
+- **DOUT values:** `0` sends the parameter's min and `1` its max. Other values go through as they are, e.g. LED brightness `0..255`.
+- **Latched outputs** (CV, gates): every module changes on the same instant. By default the brain latches after each write. To latch on your own clock instead, call `uCtrl.link->setAutoLatch(false)` and then `uCtrl.link->latch()` yourself.
+- **AIN values:** scaled to the range local ain ports report.
+- **Raw access:** `uCtrl.link->set/get(bus, node, id, ...)`, with `node = uCtrl.link->find(LINK_CV16)`. Events no plug claims arrive at `uCtrl.link->setCallback(fn(bus, node, id, value))`.
+- **Where it runs:** on ESP32 each bus is serviced by its own FreeRTOS task (bus 0 at priority 10 on core 0), woken by the IRQ line. Elsewhere it runs from `run()`.
+
+### Expander example
+
+YourExpander.ino (the module's bridge MCU)
+```c++
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include "src/uCtrl/uCtrl.h"   // built with only DIN, DOUT, LINK, see "Compiling"
+
+#define IRQ_PIN     5          // open drain to the cable IRQ line
+#define DIN_LATCH   6          // 74HC165 chain
+#define DOUT_LATCH  7          // 74HC595 chain
+
+void setup()
+{
+  // set the I2C pins if your core needs it, but don't call Wire.begin():
+  // uCtrl starts the I2C target and changes its address on the brain's request
+  uCtrl.initLinkNode(&Wire, IRQ_PIN, LINK_TRACK_STRIP,
+                     1,          // hardware revision
+                     1, 0, 0);   // firmware version
+
+  // the same drivers you'd use on a brain
+  uCtrl.initDin(&SPI, DIN_LATCH);
+  uCtrl.din->plugSR(3);          // 24 buttons
+  uCtrl.initDout(&SPI, DOUT_LATCH);
+  uCtrl.dout->plugSR(3);         // 24 leds
+
+  // what the brain sees: ids must not overlap and stay below 64
+  uCtrl.link->exportDin(0);      // buttons -> params 0..23 (events)
+  uCtrl.link->exportDout(32);    // params 32..55 -> leds
+
+  uCtrl.init();                  // starts answering on the bus
+}
+
+void loop()
+{
+  uCtrl.run();                   // must run often: it serves the brain
+}
+```
+
+An expander can also compute things locally (an LFO, a gate length) and expose controls for them:
+
+```c++
+enum { LFO_RATE = 40, LFO_SHAPE = 41, LFO_OUT = 48 };
+
+void onBrainWrite(uint8_t id, uint16_t value)   // called from run()
+{
+  if (id == LFO_RATE) lfo.setRate(value);
+}
+
+// in setup(), before uCtrl.init():
+uCtrl.link->param(LFO_RATE, 2, ULINK_T_U16, ULINK_P_R | ULINK_P_W, 0, 1000, "lfo");
+uCtrl.link->param(LFO_OUT, 1, ULINK_T_U16, ULINK_P_R | ULINK_P_NOTIFY | ULINK_P_NOTIFY_ON, 0, 4095, "lfo_out");
+uCtrl.link->setWriteCallback(onBrainWrite);
+
+// anywhere: send a value to the brain as an event
+uCtrl.link->post(LFO_OUT, value);
+```
+
+On the expander:
+- Local din/ain events still reach the expander's own callbacks, and are also sent to the brain.
+- `uCtrl.link->exported(LINK_DIN)` tells you how many ports were exported. It is 0 if the ids collided with a `param()`.
+- The unique id is read from the chip: `UID_BASE` on STM32/PY32, RP2040 and ESP32. On other chips, call `uCtrl.link->setUid(12 bytes)` before `uCtrl.init()`.
+
+### Compiling
+
+Turn the module on with one define. Pick the method that fits your toolchain. None of them changes the default build of other apps.
+
+**Arduino IDE:** edit your copy at `YourSketch/src/uCtrl/uCtrl.h`:
+- **Brain:** uncomment `#define USE_LINK_MODULE`.
+- **Expander:** also comment out every module it doesn't use (OLED, MIDI, TOUCH, STORAGE, SDCARD, PAGE). A PY32F003 has 64 KB flash and 8 KB RAM.
+
+**PlatformIO:** set build flags and leave `uCtrl.h` untouched:
+
+```ini
+; brain
+[env:brain]
+platform = espressif32
+board = esp32-s3-devkitc-1
+framework = arduino
+build_flags = -DUSE_LINK_MODULE
+
+; expander: UCTRL_CUSTOM_MODULES replaces the default module list with yours
+[env:expander]
+framework = arduino
+board = <your expander board>
+build_flags = -DUCTRL_CUSTOM_MODULES -DUSE_DIN_MODULE -DUSE_DOUT_MODULE -DUSE_LINK_MODULE
+```
+
+**arduino-cli:** pass the same `-D` flags through your core's extra-flags build property, then upload as usual. The property name depends on the core; on arduino-esp32 it is `compiler.cpp.extra_flags`:
+
+```console
+$ arduino-cli compile --fqbn esp32:esp32:esp32s3 \
+    --build-property "compiler.cpp.extra_flags=-DUSE_LINK_MODULE" YourBrain
+```
+
+Expander targets:
+
+| Target | State |
+|---|---|
+| PY32F003 (Arduino-PY32) | planned. Waits on the PY32 bench test: Wire target mode, clock stretching, code size |
+| boards with a Wire target mode (RP2040, STM32duino...) | works for development today |
+
+Arduino Wire targets don't receive the I²C general call, so latched parameters never go live on them. The bare-metal PY32 port will handle the general call.
+
+### Compatibility
+
+`USE_LINK_MODULE` is off by default. Without it, the link code isn't compiled and apps build and run as before. A few changes outside `module/link/` apply to every build, and all of them keep existing behavior:
+- `run()`: the din, touch and ain loops share one dispatch function. Handlers, order and values are unchanged.
+- `din`/`dout`/`ain`: `sizeOf()` adds remote ports, which is 0 without link. Out-of-range ports now return `-1` or are ignored, instead of reading or writing past the arrays.
+- Two existing `din` bugs are fixed:
+  - `init()` scanned before the event queue was set up. The boot scan no longer queues events, which is what devices already saw in practice.
+  - `plug()` read one byte past the old pin map.
+- `uCtrl.h`: an optional `UCTRL_CUSTOM_MODULES` guard. Without it, the module list is the same as before.
+
+`module/link/uLink/` is the [uLink](https://github.com/midilab/uLink) repo as a git submodule. Its C sources are compiled in every build, but they are only used when link is on; otherwise the linker drops them. Its tests and simulator compile to nothing in Arduino and PlatformIO builds.
+
+If you cloned with `--recursive` (see [Submodule](#submodule)) it is already there. In an existing checkout, after updating uCtrl:
+
+```console
+$ git submodule update --init --recursive
+```
+
+Tests (host, on the uLink bus simulator):
+- `make -C ../uLink uctrl-test` runs both roles end to end, plus a compile check with link off.
+- They live in the uLink repo, so they never end up in a sketch's `src/` folder.
 
 ## Touch
 

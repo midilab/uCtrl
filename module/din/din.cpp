@@ -47,9 +47,10 @@ Din::~Din()
 	delete[] _din_pin_map;
 }
 
+// local ports(pins + shift registers) then remote uLink ports
 uint8_t Din::sizeOf()
 {
-	return _remote_digital_port;
+	return _remote_digital_port + _link_ports;
 }
 
 void Din::setSpi(SPIClass * spi_device, uint8_t latch_pin)
@@ -72,7 +73,8 @@ void Din::plug(uint8_t setup)
 	// Reallocate by creating a new array, copying data, and deleting the old one
 	uint8_t* new_din_pin_map = new uint8_t[_remote_pin_digital_port + 1];
 	if (_din_pin_map != nullptr) {
-		memcpy(new_din_pin_map, _din_pin_map, sizeof(uint8_t) * (_remote_pin_digital_port+1));
+		// the old map holds _remote_pin_digital_port entries
+		memcpy(new_din_pin_map, _din_pin_map, sizeof(uint8_t) * _remote_pin_digital_port);
 		delete[] _din_pin_map;
 	}
 	_din_pin_map = new_din_pin_map;
@@ -85,6 +87,21 @@ void Din::plug(uint8_t setup)
 void Din::plugSR(uint8_t setup)
 {
 	_chain_size_sr = setup;
+}
+
+bool Din::plugLink(uint32_t module, uint8_t count, uint8_t first_id, uint8_t nth, uint8_t bus)
+{
+#if defined(USE_LINK_MODULE)
+	if (uCtrl.link == nullptr)
+		return false;
+	if (uCtrl.link->plug(LINK_DIN, _link_ports, module, count, first_id, nth, bus) == false)
+		return false;
+	_link_ports += count;
+	return true;
+#else
+	(void)module; (void)count; (void)first_id; (void)nth; (void)bus;
+	return false;
+#endif
 }
 
 // call it only after all plug() and plugSR() requests
@@ -145,6 +162,11 @@ void Din::init()
 		_spi_device->begin();
 	}
 
+	// the first scan below writes the queue: ready before it
+	event_queue.head = 0;
+	event_queue.tail = 0;
+	event_queue.size = DIN_EVENT_QUEUE_SIZE;
+
 	// init total chain size in case SR and/or pin setup request
 	_chain_size = (_chain_size_pin + _chain_size_sr);
 	_remote_digital_port = _remote_pin_digital_port + (_chain_size_sr * 8);
@@ -173,11 +195,9 @@ void Din::init()
 		}
 		// init registers with first scan
 		read(0);
+		// it is a baseline, not input: no events at boot
+		event_queue.head = event_queue.tail;
 	}
-
-	event_queue.head = 0;
-	event_queue.tail = 0;
-	event_queue.size = DIN_EVENT_QUEUE_SIZE;
 }
 
 // Read all DIN
@@ -185,6 +205,10 @@ void Din::read(uint8_t interrupted)
 {
 	static bool state_change;
 	state_change = false;
+
+	// remote ports only? nothing local to scan
+	if (_chain_size == 0)
+		return;
 
 	// copy our last state to start read new one
 	memcpy(_digital_input_last_state, _digital_input_state, sizeof(uint8_t) * _chain_size);
@@ -318,7 +342,8 @@ int8_t Din::getData(uint8_t port)
 {
 	uint8_t state_group, state_port;
 
-	if ( _remote_digital_port == 0 )
+	// remote ports are edge free here: their changes arrive as events
+	if ( port >= _remote_digital_port )
 		return -1;
 
 	// find our indexes
@@ -335,7 +360,11 @@ int8_t Din::getData(uint8_t port)
 
 int8_t Din::getDataRaw(uint8_t port)
 {
-	if ( _remote_digital_port == 0 )
+#if defined(USE_LINK_MODULE)
+	if ( port >= _remote_digital_port )
+		return uCtrl.link != nullptr ? uCtrl.link->readRaw(port - _remote_digital_port) : -1;
+#endif
+	if ( port >= _remote_digital_port )
 		return -1;
 
 	return !BIT_VALUE( _digital_input_state[(uint8_t)(floor(port / 8))], (port % 8) );

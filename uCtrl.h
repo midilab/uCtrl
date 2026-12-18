@@ -32,7 +32,12 @@
 #include <Arduino.h>
 #include <SPI.h>
 
-// comment any non used module to reduce code size
+// comment any non used module to reduce code size.
+//
+// Or leave this file untouched and pick the modules from build flags: define
+// UCTRL_CUSTOM_MODULES plus the USE_*_MODULE you want, e.g. for an expander
+//   -DUCTRL_CUSTOM_MODULES -DUSE_DIN_MODULE -DUSE_DOUT_MODULE -DUSE_LINK_MODULE
+#if !defined(UCTRL_CUSTOM_MODULES)
 #define USE_OLED_MODULE
 #define USE_MIDI_MODULE
 #define USE_DOUT_MODULE
@@ -45,6 +50,11 @@
 #define USE_PAGE_MODULE
 #define USE_PAGE_MODULE_COMPONENT
 //#define USE_DEVICE_MODULE
+// uMODULAR modules over I2C (uLink), off by default. A brain uses remote
+// modules as din/dout/ain ports, an expander publishes its own ports.
+// it can also come from a build flag: -DUSE_LINK_MODULE
+//#define USE_LINK_MODULE
+#endif // !defined(UCTRL_CUSTOM_MODULES)
 
 // For serial print of any ISR processing overflow
 //#define DEBUG_HANDLER
@@ -94,6 +104,10 @@
 
 #if defined(USE_DEVICE_MODULE)
 #include "module/device/device.hpp"
+#endif
+
+#if defined(USE_LINK_MODULE)
+#include "module/link/link.hpp"
 #endif
 
 // tools
@@ -219,6 +233,18 @@ class uCtrlClass
 	uctrl::module::Device * device = nullptr;
 #endif
 
+#if defined(USE_LINK_MODULE)
+	// uLink bus: call once per I2C bus, first the realtime one (I2C-A), before
+	// any plugLink(). The bus must already be begun. irq_pin -1 = polled bus.
+	// returns the bus index, -1 on error
+	int8_t initLink(TwoWire * wire, int8_t irq_pin = -1);
+	// or: this board is an expander. module: LINK_MODULE(vendor, type)
+	// then link->exportDin()/exportDout()/exportAin()/param() before init()
+	bool initLinkNode(TwoWire * wire, int8_t irq_pin, uint32_t module, uint8_t hw_rev = 1,
+	                  uint8_t fw_major = 0, uint8_t fw_minor = 1, uint8_t fw_patch = 0);
+	uctrl::module::Link * link = nullptr;
+#endif
+
 	//
 	// Registred Ports query
 	//
@@ -255,6 +281,13 @@ class uCtrlClass
 	// pots: 32 mux channels swept at 1ms = 32ms full pass, plenty for pots,
 	// and it keeps tick headroom for touch/din (one task runs per 250us tick)
 	uint8_t ainFrequency = 4; // 1ms
+
+	// event dispatch shared by local and remote (uLink) ports, run() context
+	void dispatchDigital(uint8_t port, uint16_t value, void (*callback)(uint8_t, uint16_t), bool & discard_ain_data);
+	void dispatchAnalog(uint8_t port, uint16_t value, bool & discard_ain_data);
+#if defined(USE_LINK_MODULE)
+	void processLink(bool & discard_ain_data);
+#endif
 };
 
 }
