@@ -538,11 +538,16 @@ Arduino Wire targets don't receive the I²C general call, so latched parameters 
 
 `module/link/uLink/` is the [uLink](https://github.com/midilab/uLink) repo as a git submodule. Its C sources are compiled in every build, but they are only used when link is on; otherwise the linker drops them. Its tests and simulator compile to nothing in Arduino and PlatformIO builds.
 
-If you cloned with `--recursive` (see [Submodule](#submodule)) it is already there. In an existing checkout, after updating uCtrl:
+If you cloned with `--recursive` (see [Submodule](#submodule)) it is already there. `git pull` doesn't fetch a submodule that is new, so in an existing checkout, after updating uCtrl, run this inside `src/uCtrl/`:
 
 ```console
-$ git submodule update --init --recursive
+$ cd YourSketch/src/uCtrl
+$ git submodule update --init
 ```
+
+uCtrl is usually itself a submodule of your project. Running `git submodule update --init --recursive` from **your project's root** resets `src/uCtrl` to the commit your project has recorded. Do that only after committing the new uCtrl commit in your project (`git add src/uCtrl`). Before that, it undoes your uCtrl update.
+
+You only need uLink when `USE_LINK_MODULE` is on; with it off, nothing under `module/link/` is compiled.
 
 Tests (host, on the uLink bus simulator):
 - `make -C ../uLink uctrl-test` runs both roles end to end, plus a compile check with link off.
