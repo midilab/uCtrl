@@ -47,10 +47,9 @@ Din::~Din()
 	delete[] _din_pin_map;
 }
 
-// local ports(pins + shift registers) then remote uLink ports
 uint8_t Din::sizeOf()
 {
-	return _remote_digital_port + _link_ports;
+	return _remote_digital_port;
 }
 
 void Din::setSpi(SPIClass * spi_device, uint8_t latch_pin)
@@ -87,21 +86,6 @@ void Din::plug(uint8_t setup)
 void Din::plugSR(uint8_t setup)
 {
 	_chain_size_sr = setup;
-}
-
-bool Din::plugLink(uint32_t module, uint8_t count, uint8_t first_id, uint8_t nth, uint8_t bus)
-{
-#if defined(USE_LINK_MODULE)
-	if (uCtrl.link == nullptr)
-		return false;
-	if (uCtrl.link->plug(LINK_DIN, _link_ports, module, count, first_id, nth, bus) == false)
-		return false;
-	_link_ports += count;
-	return true;
-#else
-	(void)module; (void)count; (void)first_id; (void)nth; (void)bus;
-	return false;
-#endif
 }
 
 // call it only after all plug() and plugSR() requests
@@ -205,10 +189,6 @@ void Din::read(uint8_t interrupted)
 {
 	static bool state_change;
 	state_change = false;
-
-	// remote ports only? nothing local to scan
-	if (_chain_size == 0)
-		return;
 
 	// copy our last state to start read new one
 	memcpy(_digital_input_last_state, _digital_input_state, sizeof(uint8_t) * _chain_size);
@@ -342,8 +322,7 @@ int8_t Din::getData(uint8_t port)
 {
 	uint8_t state_group, state_port;
 
-	// remote ports are edge free here: their changes arrive as events
-	if ( port >= _remote_digital_port )
+	if ( _remote_digital_port == 0 )
 		return -1;
 
 	// find our indexes
@@ -360,11 +339,7 @@ int8_t Din::getData(uint8_t port)
 
 int8_t Din::getDataRaw(uint8_t port)
 {
-#if defined(USE_LINK_MODULE)
-	if ( port >= _remote_digital_port )
-		return uCtrl.link != nullptr ? uCtrl.link->readRaw(port - _remote_digital_port) : -1;
-#endif
-	if ( port >= _remote_digital_port )
+	if ( _remote_digital_port == 0 )
 		return -1;
 
 	return !BIT_VALUE( _digital_input_state[(uint8_t)(floor(port / 8))], (port % 8) );

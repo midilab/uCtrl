@@ -46,10 +46,9 @@ Dout::~Dout()
     delete[] _dout_pin_map;
 }
 
-// local ports(pins + shift registers) then remote uLink ports
 uint8_t Dout::sizeOf()
 {
-	return _remote_digital_output_port + _link_ports;
+	return _remote_digital_output_port;
 }	
 
 void Dout::setSpi(SPIClass * spi_device, uint8_t latch_pin)
@@ -75,21 +74,6 @@ void Dout::plug(uint8_t setup)
 void Dout::plugSR(uint8_t setup)
 {
 	_chain_size = setup;
-}
-
-bool Dout::plugLink(uint32_t module, uint8_t count, uint8_t first_id, uint8_t nth, uint8_t bus)
-{
-#if defined(USE_LINK_MODULE)
-	if (uCtrl.link == nullptr)
-		return false;
-	if (uCtrl.link->plug(LINK_DOUT, _link_ports, module, count, first_id, nth, bus) == false)
-		return false;
-	_link_ports += count;
-	return true;
-#else
-	(void)module; (void)count; (void)first_id; (void)nth; (void)bus;
-	return false;
-#endif
 }
 
 void Dout::init()
@@ -197,14 +181,8 @@ void Dout::write(uint8_t remote_port, uint8_t value, uint8_t interrupted)
 {
 	uint8_t chain_group, chain_group_index;
 
-	// remote port: 0 off, 1 on, other values go to the module as is (led brightness...)
-	if ( remote_port >= _remote_digital_output_port ) {
-#if defined(USE_LINK_MODULE)
-		if ( uCtrl.link != nullptr )
-			uCtrl.link->write(remote_port - _remote_digital_output_port, value);
-#endif
-		return;
-	}
+	if ( _remote_digital_output_port == 0 ) 
+		return;	
 	
 	if (remote_port < _chain_size_pin) {
 		digitalWrite(_dout_pin_map[remote_port], value);
@@ -242,11 +220,6 @@ void Dout::write(uint8_t remote_port, uint8_t value, uint8_t interrupted)
 
 void Dout::writeAll(uint8_t value, uint8_t interrupted)
 {
-#if defined(USE_LINK_MODULE)
-	if ( uCtrl.link != nullptr && _link_ports > 0 )
-		uCtrl.link->writeAll(value);
-#endif
-
 	if ( _remote_digital_output_port == 0 ) {
 		return;	
 	}

@@ -157,31 +157,12 @@ bool uCtrlClass::initDevice(uint8_t device_number, uint16_t event_buffer_size, u
 #endif
 
 #if defined(USE_LINK_MODULE)
-int8_t uCtrlClass::initLink(TwoWire * wire, int8_t irq_pin)
+bool uCtrlClass::initLink()
 {
 	if ( link == nullptr )
 		link = new uctrl::module::Link();
 
-	if ( link != nullptr && wire != nullptr ) {
-		return link->addBus(wire, irq_pin);
-	}
-
-	return -1;
-}
-#endif
-
-#if defined(USE_LINK_MODULE)
-bool uCtrlClass::initLinkNode(TwoWire * wire, int8_t irq_pin, uint32_t module, uint8_t hw_rev,
-                              uint8_t fw_major, uint8_t fw_minor, uint8_t fw_patch)
-{
-	if ( link == nullptr )
-		link = new uctrl::module::Link();
-
-	if ( link != nullptr ) {
-		return link->initNode(wire, irq_pin, module, hw_rev, fw_major, fw_minor, fw_patch);
-	}
-
-	return false;
+	return link != nullptr;
 }
 #endif
 
@@ -453,8 +434,7 @@ void uCtrlClass::init()
 #endif
 
 #if defined(USE_LINK_MODULE)
-	// after the port drivers: they know their local port counts by now.
-	// enumerates every bus and binds the plugLink() requests (blocking)
+	// finds the remote modules, blocking
 	if (link != nullptr) {
 		link->init();
 	}
@@ -463,150 +443,6 @@ void uCtrlClass::init()
 	// ...
 	enableTimer();
 }
-
-//
-// event dispatch shared by every input source: din, touch, ain and the
-// remote ports of uLink modules. run() context only
-//
-void uCtrlClass::dispatchDigital(uint8_t port, uint16_t value, void (*callback)(uint8_t, uint16_t), bool & discard_ain_data)
-{
-#if defined(USE_LINK_MODULE)
-	// expander: exported local ports go to the brain too
-	if ( link != nullptr )
-		link->exportEvent(uctrl::module::LINK_DIN, port, value);
-#endif
-
-#if defined(USE_DEVICE_MODULE)
-	if ( device != nullptr ) {
-		if ( device->handleDigitalEvent(port, value, 0) == true ) {
-			return;
-		}
-	}
-#endif
-
-#if defined(USE_PAGE_MODULE)
-	if (page != nullptr) {
-		if (ain != nullptr) {
-#if defined(USE_PAGE_COMPONENT)
-			// before each processEvent we need to: check if pot_ctrl is needed
-			if(page->_use_nav_pot) {
-				// if it is, check if it is inc or dec commands...
-				if (port == page->_nav_ctrl_port.incrementer ||
-					port == page->_nav_ctrl_port.decrementer ||
-					port == page->_nav_ctrl_port.incrementer_secondary ||
-					port == page->_nav_ctrl_port.decrementer_secondary ||
-					port == page->_nav_ctrl_port.up ||
-					port == page->_nav_ctrl_port.down ||
-					port == page->_nav_ctrl_port.left ||
-					port == page->_nav_ctrl_port.right)
-				{
-					// if it is. lock ain pot control to avoid mess with inc/dec changes
-					ain->lockControl(page->_nav_ctrl_port.pot);
-					// we also need to remove from our event queue any data from nav pot
-					discard_ain_data = true;
-				}
-			}
-#endif // if defined(USE_PAGE_COMPONENT)
-		}
-		page->processEvent(port, value, uctrl::module::DIGITAL_EVENT);
-	}
-#endif // #if defined(USE_PAGE_MODULE)
-
-	(void)discard_ain_data;
-	if ( callback != nullptr )
-		callback(port, value);
-}
-
-void uCtrlClass::dispatchAnalog(uint8_t port, uint16_t value, bool & discard_ain_data)
-{
-#if defined(USE_LINK_MODULE)
-	if ( link != nullptr )
-		link->exportEvent(uctrl::module::LINK_AIN, port, value);
-#endif
-
-#if defined(USE_PAGE_COMPONENT)
-	if (discard_ain_data) {
-		if (port == page->_nav_ctrl_port.pot) {
-			if (ain->isLocked(page->_nav_ctrl_port.pot) == false) {
-				discard_ain_data = false;
-			} else {
-				return;
-			}
-		}
-	}
-#endif // defined(USE_PAGE_COMPONENT)
-	(void)discard_ain_data;
-
-#if defined(USE_DEVICE_MODULE)
-	if ( device != nullptr ) {
-		// device process are done inside interrupt to keep smooth for realtime controllers events
-		// EDIT MODE HANDLER
-		if ( device->getCtrlMode() == 2 ) {
-			device->setupCtrl(port, value);
-		}
-
-		if ( device->handleAnalogEvent(port, value, 0) == true ) {
-			return;
-		}
-	}
-#endif
-
-#if defined(USE_PAGE_MODULE)
-	if (page != nullptr) {
-		page->processEvent(port, value, uctrl::module::ANALOG_EVENT);
-	}
-#endif
-
-#if defined(USE_AIN_MODULE)
-	if ( ain != nullptr && ain->callback != nullptr ) {
-		ain->callback(port, value);
-	}
-#endif
-}
-
-#if defined(USE_LINK_MODULE)
-// remote module events: remote din/ain ports enter the same path as local ones,
-// numbered after the driver's local ports
-void uCtrlClass::processLink(bool & discard_ain_data)
-{
-	uctrl::module::LINK_EVENT_QUEUE_DATA event;
-
-	// expander role: answer the brain, apply what it wrote
-	if ( link->isNode() ) {
-		link->processNode();
-		return;
-	}
-
-#if !defined(LINK_USE_TASK)
-	// no bus task on this platform: service the buses from loop context
-	link->service();
-#endif
-
-	while ( link->popEvent(&event) ) {
-		link->setEventTime(event.t_us);
-		switch (event.kind) {
-#if defined(USE_DIN_MODULE)
-		case uctrl::module::LINK_DIN:
-			if (din != nullptr)
-				dispatchDigital(din->_remote_digital_port + event.port, event.value, din->callback, discard_ain_data);
-			break;
-#endif
-#if defined(USE_AIN_MODULE)
-		case uctrl::module::LINK_AIN:
-			if (ain != nullptr)
-				dispatchAnalog(ain->_remote_analog_port + event.port, event.value, discard_ain_data);
-			break;
-#endif
-		case uctrl::module::LINK_RAW:
-			if (link->callback != nullptr)
-				link->callback(event.bus, event.node, event.port, event.value);
-			break;
-		default:
-			break;
-		}
-	}
-}
-#endif
 
 void uCtrlClass::run()
 {
@@ -640,7 +476,7 @@ void uCtrlClass::run()
 #if defined(USE_PAGE_MODULE) && defined(USE_PAGE_COMPONENT)
 		// shift is a level, not an edge: a single bad sample must not latch it off
 		if (page != nullptr && page->_nav_ctrl_port.shift >= 0 &&
-				page->_nav_ctrl_port.shift < din->sizeOf()) {
+				page->_nav_ctrl_port.shift < din->_remote_digital_port) {
 			ATOMIC(page->setShiftLevel(din->getDataRaw(page->_nav_ctrl_port.shift)));
 		}
 #endif
@@ -655,19 +491,49 @@ void uCtrlClass::run()
 				din->event_queue.head = head;
 			)
 
-			dispatchDigital(port, value, din->callback, discard_ain_data);
+#if defined(USE_DEVICE_MODULE)
+			if ( device != nullptr ) {
+				if ( device->handleDigitalEvent(port, value, 0) == true ) {
+					continue;
+				}
+			}
+#endif
+
+#if defined(USE_PAGE_MODULE)
+			if (page != nullptr) {
+				if (ain != nullptr) {
+#if defined(USE_PAGE_COMPONENT)
+					// before each processEvent we need to: check if pot_ctrl is needed
+					if(page->_use_nav_pot) {
+						// if it is, check if it is inc or dec commands...
+						if (port == page->_nav_ctrl_port.incrementer ||
+							port == page->_nav_ctrl_port.decrementer ||
+							port == page->_nav_ctrl_port.incrementer_secondary ||
+							port == page->_nav_ctrl_port.decrementer_secondary ||
+							port == page->_nav_ctrl_port.up ||
+							port == page->_nav_ctrl_port.down ||
+							port == page->_nav_ctrl_port.left ||
+							port == page->_nav_ctrl_port.right)
+						{
+							// if it is. lock ain pot control to avoid mess with inc/dec changes
+							ain->lockControl(page->_nav_ctrl_port.pot);
+							// we also need to remove from our event queue any data from nav pot
+							discard_ain_data = true;
+						}
+					}
+#endif // if defined(USE_PAGE_COMPONENT)
+				}
+				page->processEvent(port, value, uctrl::module::DIGITAL_EVENT);
+			}
+#endif // #if defined(USE_PAGE_MODULE)
+
+			if ( din->callback != nullptr )
+				din->callback(port, value);
 		}
 		//return;
 
 		// set port_ref in case other digital modules were initialized
 		port_ref = din->sizeOf();
-	}
-#endif
-
-#if defined(USE_LINK_MODULE)
-	// remote module ports: din ones are numbered inside din (before touch)
-	if (link != nullptr) {
-		processLink(discard_ain_data);
 	}
 #endif
 
@@ -686,7 +552,44 @@ void uCtrlClass::run()
 				touch->event_queue.head = head;
 			)
 
-			dispatchDigital(port, value, touch->callback, discard_ain_data);
+#if defined(USE_DEVICE_MODULE)
+			if ( device != nullptr ) {
+				if ( device->handleDigitalEvent(port, value, 0) == true )
+					continue;
+			}
+#endif
+
+#if defined(USE_PAGE_MODULE)
+			if (page != nullptr) {
+				if (ain != nullptr) {
+
+#if defined(USE_PAGE_COMPONENT)
+					// before each processEvent we need to: check if pot_ctrl is needed
+					if(page->_use_nav_pot) {
+						// if it is, check if it is inc or dec commands...
+						if (port == page->_nav_ctrl_port.incrementer ||
+							port == page->_nav_ctrl_port.decrementer ||
+							port == page->_nav_ctrl_port.incrementer_secondary ||
+							port == page->_nav_ctrl_port.decrementer_secondary ||
+							port == page->_nav_ctrl_port.up ||
+							port == page->_nav_ctrl_port.down ||
+							port == page->_nav_ctrl_port.left ||
+							port == page->_nav_ctrl_port.right)
+						{
+							// if it is. lock ain pot control to avoid mess with inc/dec changes
+							ain->lockControl(page->_nav_ctrl_port.pot);
+							// we also need to remove from our event queue any data from nav pot
+							discard_ain_data = true;
+						}
+					}
+#endif // if defined(USE_PAGE_COMPONENT)
+				}
+				page->processEvent(port, (uint16_t)value, uctrl::module::DIGITAL_EVENT);
+			}
+#endif // #if defined(USE_PAGE_MODULE)
+
+			if ( touch->callback != nullptr )
+				touch->callback(port, value);
 		}
 		//return;
 	}
@@ -705,9 +608,49 @@ void uCtrlClass::run()
 				_ain_event_queue.head = head;
 			)
 
-			dispatchAnalog(port, value, discard_ain_data);
+	#if defined(USE_PAGE_COMPONENT)
+			if (discard_ain_data) {
+				if (port == page->_nav_ctrl_port.pot) {
+					if (ain->isLocked(page->_nav_ctrl_port.pot) == false) {
+						discard_ain_data = false;
+					} else {
+						continue;
+					}
+				}
+			}
+	#endif // defined(USE_PAGE_COMPONENT)
+
+#if defined(USE_DEVICE_MODULE)
+			if ( device != nullptr ) {
+				// device process are done inside interrupt to keep smooth for realtime controllers events
+				// EDIT MODE HANDLER
+				if ( device->getCtrlMode() == 2 ) {
+					device->setupCtrl(port, value);
+				}
+
+				if ( device->handleAnalogEvent(port, value, 0) == true ) {
+					continue;
+				}
+			}
+#endif
+
+#if defined(USE_PAGE_MODULE)
+			if (page != nullptr) {
+				page->processEvent(port, value, uctrl::module::ANALOG_EVENT);
+			}
+#endif
+
+			if ( ain->callback != nullptr ) {
+				ain->callback(port, value);
+			}
 		}
 		//return;
+	}
+#endif
+
+#if defined(USE_LINK_MODULE)
+	if ( link != nullptr ) {
+		link->run();
 	}
 #endif
 
@@ -927,7 +870,7 @@ void uCtrlHandler()
 #endif
 
 #if defined(USE_AIN_MODULE)
-	if (uCtrl.ain != nullptr && uCtrl.ain->_remote_analog_port > 0 && _timerCounterAin >= uCtrl.ainFrequency &&
+	if (uCtrl.ain != nullptr && _timerCounterAin >= uCtrl.ainFrequency &&
 			(int16_t)(_timerCounterAin - uCtrl.ainFrequency) > best) {
 		best = (int16_t)(_timerCounterAin - uCtrl.ainFrequency);
 		winner = 5;
@@ -999,8 +942,7 @@ void uCtrlHandler()
 #endif
 
 		++uCtrl._ain_port_read;
-		// local ports only: remote ain ports arrive as events (uLink)
-		if (uCtrl._ain_port_read >= uCtrl.ain->_remote_analog_port)
+		if (uCtrl._ain_port_read == uCtrl.ain->sizeOf())
 			uCtrl._ain_port_read = 0;
 
 #if defined(USE_TOUCH_MODULE)

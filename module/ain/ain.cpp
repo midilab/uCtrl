@@ -51,25 +51,9 @@ Ain::~Ain()
 	free(_port);
 }
 
-// local ports(pins + mux) then remote uLink ports
 uint8_t Ain::sizeOf()
 {
-	return _remote_analog_port + _link_ports;
-}
-
-bool Ain::plugLink(uint32_t module, uint8_t count, uint8_t first_id, uint8_t nth, uint8_t bus)
-{
-#if defined(USE_LINK_MODULE)
-	if (uCtrl.link == nullptr)
-		return false;
-	if (uCtrl.link->plug(LINK_AIN, _link_ports, module, count, first_id, nth, bus) == false)
-		return false;
-	_link_ports += count;
-	return true;
-#else
-	(void)module; (void)count; (void)first_id; (void)nth; (void)bus;
-	return false;
-#endif
+	return _remote_analog_port;
 }
 
 void Ain::setMaxAdcValue(uint16_t max_adc_value)
@@ -295,10 +279,6 @@ int16_t Ain::getData(uint8_t remote_port, uint16_t min, uint16_t max)
 {
 	uint8_t host_analog_port = 0;
 	int16_t value = 0, last_value = 0, input_data = 0;
-
-	// remote ports are not scanned: their values arrive as events
-	if (remote_port >= _remote_analog_port)
-		return -1;
 	
 	// is this a direct pin registered to read?
 	if (remote_port < _direct_pin_size) {
