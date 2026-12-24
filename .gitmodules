@@ -1,4 +1,4 @@
 [submodule "module/link/uLink"]
 	path = module/link/uLink
 	url = https://github.com/midilab/uLink.git
-	branch = main
+	branch = develop

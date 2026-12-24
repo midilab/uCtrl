@@ -346,7 +346,7 @@ uint16_t held = uCtrl.link->getParam(STRIP, STRIP_BUTTON + 5);
 ```
 
 - **Which module:** its position in the `plug()` calls, so your own enum names it. It stays the same when another module is missing.
-- **Which parameter:** a name from the module's contract, a small header in [uLink/modules](https://github.com/midilab/uLink/tree/main/modules) that the brain and the module's firmware share.
+- **Which parameter:** a name from the module's contract, a small header in [uLink/modules](https://github.com/midilab/uLink/tree/develop/modules) that the brain and the module's firmware share.
 - **No waiting:** both functions return at once and never use the bus, so they are fine inside a clock callback. A task sends what changed (on boards other than the ESP32, `uCtrl.run()` does).
 
 `din`, `dout` and `ain` stay what they are: drivers for the circuit on your own board. Remote modules only go through `uCtrl.link`.
@@ -519,7 +519,7 @@ uCtrl.link->setFireCallback(onFire);
 
 Both run in an interrupt, so keep them short. `setCallback()` still gets everything that doesn't wait for the clock: load and fire those right there.
 
-- **A new kind of module:** write its contract, one header with the parameters. See "A new module" in [uLink/MODULES.md](https://github.com/midilab/uLink/blob/main/MODULES.md).
+- **A new kind of module:** write its contract, one header with the parameters. See "A new module" in [uLink/MODULES.md](https://github.com/midilab/uLink/blob/develop/MODULES.md).
 - **Outputs disabled:** `uCtrl.link->setOutputsOff(true)` tells the brain, e.g. while the rack supply is missing.
 - **Unique id:** read from the chip on STM32, PY32, RP2040 and ESP32. On others, call `uCtrl.link->setUid(12 bytes)` after `beModule()`.
 
